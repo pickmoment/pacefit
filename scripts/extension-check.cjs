@@ -29,6 +29,10 @@ const root = path.resolve(__dirname, '..');
     const page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
     await page.goto('https://www.youtube.com/watch?v=fixture');
     const waitRate = (value, target = page) => target.waitForFunction(rate => Math.abs(document.querySelector('video').playbackRate - rate) < 0.005, value);
+    const hoverControls = async (target = page) => {
+      const box = await target.locator('#pacefit-controller .bar').boundingBox();
+      await target.mouse.move(box.x + 10, box.y + 10);
+    };
     const waitOpacity = (selector, value) => page.waitForFunction(({ selector, value }) => {
       const root = document.getElementById('pacefit-controller')?.shadowRoot;
       return root && getComputedStyle(root.querySelector(selector)).opacity === String(value);
@@ -43,10 +47,17 @@ const root = path.resolve(__dirname, '..');
     };
     await waitRate(1.25); await page.waitForSelector('#pacefit-controller', { state: 'attached' });
     await page.mouse.move(1, 1); await waitOpacity('.controls', 0);
-    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } }); await waitOpacity('.controls', 1);
+    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } }); await waitOpacity('.controls', 0);
+    await hoverControls(); await waitOpacity('.controls', 1);
     await page.locator('#pacefit-controller #speed').click();
+    const panelBox = await page.locator('#pacefit-controller #panel').boundingBox();
+    await page.mouse.move(panelBox.x + panelBox.width - 10, panelBox.y - 3); await waitOpacity('.controls', 1);
+    await page.mouse.move(panelBox.x + panelBox.width - 10, panelBox.y + 10); await waitOpacity('.controls', 1);
+    assert.equal(await page.locator('#pacefit-controller #panel').isVisible(), true, 'Moving through the menu gap keeps controls visible');
+    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } }); await waitOpacity('.controls', 0);
+    assert.equal(await page.locator('#pacefit-controller #panel').isVisible(), false, 'Leaving controls closes the menu even inside the player');
+    await hoverControls(); await waitOpacity('.controls', 1);
     await page.mouse.move(1, 1); await waitOpacity('.controls', 0);
-    assert.equal(await page.locator('#pacefit-controller #panel').isVisible(), false, 'Leaving the player closes a mouse-opened menu');
     // Keyboard focus remains accessible even when the pointer is outside the player.
     await page.locator('#pacefit-controller #slower').focus(); await page.keyboard.press('Tab');
     await waitOpacity('.controls', 1);
@@ -65,7 +76,7 @@ const root = path.resolve(__dirname, '..');
 
     // In-page controls work without the popup, and do not toggle play/pause.
     const paused = await page.locator('video').evaluate(v => v.paused);
-    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } }); await waitOpacity('.controls', 1);
+    await hoverControls(); await waitOpacity('.controls', 1);
     await page.locator('#pacefit-controller #faster').click(); await waitRate(1.6);
     await page.locator('#pacefit-controller #slower').click(); await waitRate(1.5);
     assert.equal(await page.locator('video').evaluate(v => v.paused), paused);
@@ -128,7 +139,7 @@ const root = path.resolve(__dirname, '..');
     // Changing another video's speed must not interrupt the first video.
     const second = await context.newPage();
     await second.goto('https://www.youtube.com/watch?v=second'); await waitRate(2, second);
-    await second.locator('#movie_player').hover({ position: { x: 500, y: 350 } });
+    await hoverControls(second);
     await second.locator('#pacefit-controller #speed').click();
     await second.locator('#pacefit-controller [data-rate="1.5"]').click(); await waitRate(1.5, second);
     await page.waitForTimeout(250); await waitRate(2);
@@ -138,7 +149,7 @@ const root = path.resolve(__dirname, '..');
     await page.locator('#fullscreen').click();
     await page.waitForFunction(() => Boolean(document.fullscreenElement));
     await page.waitForFunction(() => document.fullscreenElement.contains(document.getElementById('pacefit-controller')));
-    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } }); await waitOpacity('.controls', 1);
+    await hoverControls(); await waitOpacity('.controls', 1);
     await page.locator('#pacefit-controller #faster').click(); await waitRate(2.25);
     await page.evaluate(() => document.exitFullscreen());
 
@@ -149,12 +160,12 @@ const root = path.resolve(__dirname, '..');
     await popup.locator('h1').click();
     await popup.screenshot({ path: path.join(root, 'docs/extension-popup.png'), animations: 'disabled' });
     assert.ok(await popup.evaluate(() => document.documentElement.scrollHeight <= 600), 'Popup must fit within 600px');
-    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } }); await waitOpacity('.controls', 1);
+    await hoverControls(); await waitOpacity('.controls', 1);
     await page.locator('#pacefit-controller #speed').click();
     await page.locator('#movie_player').screenshot({ path: path.join(root, 'docs/player-controls.png'), animations: 'disabled' });
     const saved = await popup.evaluate(async () => (await chrome.storage.local.get('pacefitSettings')).pacefitSettings);
     assert.equal(saved.manualRate, 2.25); assert.equal(saved.mode, undefined);
     assert.equal(captionRequests, 0); assert.deepEqual(errors, []);
-    console.log('Installed extension checks passed: player hover/leave, keyboard focus, timed speed badge/reset, hidden-overlay feedback, controls/shortcuts, ads, SPA, fullscreen, storage.');
+    console.log('Installed extension checks passed: control-area hover/leave, menu gap, keyboard focus, timed speed badge/reset, hidden-overlay feedback, controls/shortcuts, ads, SPA, fullscreen, storage.');
   } finally { await context?.close(); fs.rmSync(profile, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -36,11 +36,12 @@ const root = path.resolve(__dirname, '..');
     await openPopup(page, 'video.test');
     await popup.waitForFunction(() => document.getElementById('connection').textContent === '연결됨');
     await preset(1.5); await waitRate(page, 1.5);
-    await page.locator('#generic-player').hover({ position: { x: 500, y: 300 } });
+    const barBox = await page.locator('#pacefit-controller .bar').boundingBox();
+    await page.mouse.move(barBox.x + 10, barBox.y + 10);
     await page.locator('#pacefit-controller #faster').click(); await waitRate(page, 1.6);
     const origin = await page.locator('video').evaluate(v => v.getBoundingClientRect().top);
     const overlay = await page.locator('#pacefit-controller').evaluate(el => el.getBoundingClientRect().top);
-    assert.ok(Math.abs(overlay - origin - 14) < 1, 'Overlay must follow generic media with 14px padding');
+    assert.ok(Math.abs(overlay - origin - 6) < 1, 'Overlay must follow generic media with 6px padding');
     // A hidden paused preview must not steal commands from a newly playing video.
     await page.evaluate(() => {
       const first = document.querySelector('video'); first.id = 'original-media'; first.pause(); first.style.display = 'none';

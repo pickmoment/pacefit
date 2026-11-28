@@ -165,7 +165,8 @@
     const left = visible ? C.clamp(rect.left + 6, 4, Math.max(4, innerWidth - (panelOpen ? 264 : 130))) : 6;
     const top = visible ? C.clamp(audio ? rect.top - 34 : rect.top + 6, 4, Math.max(4, innerHeight - 32)) : 6;
     host.style.setProperty('--pacefit-left', `${left}px`); host.style.setProperty('--pacefit-top', `${top}px`);
-    const hovered = Boolean(visible && (containsPoint(rect, pointer) || (host.hasAttribute('data-hovered') || panelOpen) && containsPoint(host.getBoundingClientRect(), pointer)));
+    const hoverRect = shadow.querySelector(panelOpen ? '.controls' : '.bar').getBoundingClientRect();
+    const hovered = Boolean(visible && containsPoint(hoverRect, pointer));
     host.toggleAttribute('data-hovered', hovered);
     if (!hovered && !shadow.activeElement?.matches(':focus-visible')) {
       panelOpen = false; shadow.getElementById('panel').hidden = true;
@@ -247,7 +248,10 @@
     schedulePosition();
   }, { passive: true, capture: true });
   document.addEventListener('pointerdown', event => {
-    if (event.composedPath().includes(host)) return;
+    if (event.composedPath().includes(host)) {
+      // Keep controls visible before mouse focus replaces keyboard focus.
+      pointer = { x: event.clientX, y: event.clientY }; positionOverlay(); return;
+    }
     if (selected && containsPoint(anchorRect(), { x: event.clientX, y: event.clientY })) selected.interacted = Date.now();
     if (panelOpen) { panelOpen = false; renderOverlay(); }
   }, true);

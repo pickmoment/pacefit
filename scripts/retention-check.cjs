@@ -80,7 +80,8 @@ const root = path.resolve(__dirname, '..');
     assert.equal(stored.presetRateA, 1.5); assert.equal(stored.presetRateB, 2.4);
     await navigate('after-keyboard-toggle'); await page.waitForTimeout(650); await waitRate(2.4);
     // The in-player A/B buttons use the same saved slots.
-    await page.locator('#movie_player').hover({ position: { x: 500, y: 350 } });
+    const barBox = await page.locator('#pacefit-controller .bar').boundingBox();
+    await page.mouse.move(barBox.x + 10, barBox.y + 10);
     await page.locator('#pacefit-controller #speed').click();
     await page.locator('#pacefit-controller #preset-a').click(); await waitRate(1.5);
     await page.locator('#pacefit-controller #faster').click(); await waitRate(1.6);
