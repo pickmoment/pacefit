@@ -4,7 +4,7 @@ const C = require('../extension/core.js');
 
 test('migration preserves manual speed but discards all automatic-analysis settings', () => {
   const s = C.sanitize({ mode: 'auto', manualRate: 1.75, targetPace: 300, language: 'ko' });
-  assert.deepEqual(s, { manualRate: 1.75, activePreset: 'A', presetRateA: 1.75, presetRateB: 2, favoriteRate: 1.5, step: 0.1, showOverlay: true, shortcuts: true, rememberRate: true });
+  assert.deepEqual(s, { manualRate: 1.75, activePreset: 'A', presetRateA: 1.75, presetRateB: 2, favoriteRate: 1.5, step: 0.1, showOverlay: true, shortcuts: true, rememberRate: true, siteMode: 'blacklist' });
 });
 test('invalid stored data and nonfinite rates cannot break controls', () => {
   assert.deepEqual(C.sanitize(null), C.DEFAULTS);
@@ -82,4 +82,29 @@ test('media choice favors interaction, playback, and large visible content', () 
   assert.ok(C.mediaScore({ interacted: true }) > C.mediaScore({ playing: true, area: 900000 }));
   assert.ok(C.mediaScore({ playing: true, audio: true }) > C.mediaScore({ area: 900000 }));
   assert.ok(C.mediaScore({ playing: true, area: 300000 }) > C.mediaScore({ playing: true, muted: true, area: 20000 }));
+});
+
+test('site mode defaults preserve existing exclusions and invalid modes fall back to blacklist', () => {
+  assert.equal(C.sanitize().siteMode, 'blacklist');
+  assert.equal(C.sanitize({ siteMode: 'invalid' }).siteMode, 'blacklist');
+  assert.equal(C.sanitize({ siteMode: 'whitelist' }).siteMode, 'whitelist');
+  assert.equal(C.isSiteEnabled('video.example.com', C.sanitize(), ['example.com']), false);
+  assert.equal(C.isSiteEnabled('other.test', C.sanitize(), ['example.com']), true);
+  assert.equal(C.isSiteEnabled('', C.sanitize()), false);
+});
+test('whitelist enables only listed sites and their subdomains with an empty list disabling all sites', () => {
+  const settings = C.sanitize({ siteMode: 'whitelist' });
+  assert.equal(C.isSiteEnabled('example.com', settings), false);
+  assert.equal(C.isSiteEnabled('video.example.com', settings, ['example.com'], ['example.com']), true);
+  assert.equal(C.isSiteEnabled('badexample.com', settings, [], ['example.com']), false);
+  assert.equal(C.isSiteEnabled('example.com.evil.test', settings, [], ['example.com']), false);
+  assert.equal(C.isSiteEnabled('', settings, [], ['example.com']), false);
+});
+test('embedded players follow the containing whitelist site while blacklist checks both hosts', () => {
+  const allowed = C.sanitize({ siteMode: 'whitelist' }), blocked = C.sanitize();
+  assert.equal(C.isFrameEnabled('portal.test', 'embed.test', allowed, ['embed.test'], ['portal.test']), true);
+  assert.equal(C.isFrameEnabled('other.test', 'embed.test', allowed, [], ['embed.test']), false);
+  assert.equal(C.isFrameEnabled('portal.test', 'embed.test', blocked, ['embed.test']), false);
+  assert.equal(C.isFrameEnabled('portal.test', 'embed.test', blocked, ['portal.test']), false);
+  assert.equal(C.isFrameEnabled('portal.test', 'embed.test', blocked, [], ['other.test']), true);
 });

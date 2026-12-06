@@ -18,11 +18,12 @@ function savePlayback(patch = {}) {
   return saveSettings(Object.fromEntries(keys.filter(key => Object.hasOwn(patch, key)).map(key => [key, patch[key]])));
 }
 async function contextFor(tabId) {
-  const [tab, saved] = await Promise.all([chrome.tabs.get(tabId), chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains'])]);
+  const [tab, saved] = await Promise.all([chrome.tabs.get(tabId), chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains', 'pacefitIncludedDomains'])]);
   const siteHost = C.normalizeDomain(tab.url || '');
   const supported = Boolean(siteHost && siteHost !== 'chromewebstore.google.com' && !(siteHost === 'chrome.google.com' && new URL(tab.url).pathname.startsWith('/webstore')));
   const exclusions = C.normalizeExclusions(saved.pacefitExcludedDomains);
-  return { siteHost, supported, exclusions, siteEnabled: Boolean(supported && !C.isExcluded(siteHost, exclusions)), settings: C.sanitize(saved.pacefitSettings) };
+  const inclusions = C.normalizeExclusions(saved.pacefitIncludedDomains), settings = C.sanitize(saved.pacefitSettings);
+  return { siteHost, supported, exclusions, inclusions, siteEnabled: supported && C.isSiteEnabled(siteHost, settings, exclusions, inclusions), settings };
 }
 async function getState(tabId) {
   const context = await contextFor(tabId);

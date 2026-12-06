@@ -2,7 +2,7 @@
   'use strict';
   const C = globalThis.PaceFit, $ = id => document.getElementById(id);
   const demo = !globalThis.chrome?.runtime?.id;
-  let state = { settings: C.sanitize(), rate: 1, activePreset: 'A', connected: false, supported: false, siteEnabled: false, exclusions: [] };
+  let state = { settings: C.sanitize(), rate: 1, activePreset: 'A', connected: false, supported: false, siteEnabled: false, exclusions: [], inclusions: [] };
   let tabId = null, pending = 0, sequence = 0, queue = Promise.resolve(), toastTimer, renderedExclusions = '';
   const ready = initialize();
   function toast(text) { $('toast').textContent = text; $('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600); }
@@ -10,9 +10,10 @@
     if (demo) { $('demo-banner').hidden = false; Object.assign(state, { connected: true, supported: true, siteEnabled: true, enabled: true, siteHost: 'example.com', title: 'PaceFit 화면 데모' }); }
     else {
       try {
-        const [saved, tabs] = await Promise.all([chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains']), chrome.tabs.query({ active: true, currentWindow: true })]);
+        const [saved, tabs] = await Promise.all([chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains', 'pacefitIncludedDomains']), chrome.tabs.query({ active: true, currentWindow: true })]);
         state.settings = C.sanitize(saved.pacefitSettings); state.rate = state.settings.manualRate;
         state.exclusions = C.normalizeExclusions(saved.pacefitExcludedDomains);
+        state.inclusions = C.normalizeExclusions(saved.pacefitIncludedDomains);
         state.activePreset = state.settings.activePreset;
         tabId = tabs[0]?.id; if (tabId) await refresh();
       } catch { /* Browser-internal/store pages do not allow content scripts. */ }
@@ -52,31 +53,54 @@
   }
   function action(name) { setRate(undefined, name); }
   function update(patch, notice) {
-    state.settings = C.sanitize({ ...state.settings, ...patch }); render();
-    transact(async () => { const result = demo ? null : await message('update', { patch }); if (notice) toast(notice); return result ? { ...state, settings: result.settings } : null; });
+    state.settings = C.sanitize({ ...state.settings, ...patch });
+    if (patch.siteMode) updateSiteState();
+    render();
+    transact(async () => {
+      const result = demo ? null : await message('update', { patch });
+      if (patch.siteMode && !demo) return message('get');
+      if (notice) toast(notice);
+      return result ? { ...state, settings: result.settings } : null;
+    });
   }
-  function changeExclusion(domain, add) {
+  function whitelist() { return state.settings.siteMode === 'whitelist'; }
+  function domainList() { return whitelist() ? state.inclusions : state.exclusions; }
+  function updateSiteState() {
+    state.siteEnabled = state.supported && C.isSiteEnabled(state.siteHost, state.settings, state.exclusions, state.inclusions);
+    state.enabled = state.supported && C.isFrameEnabled(state.siteHost, state.frameHost, state.settings, state.exclusions, state.inclusions);
+  }
+  function changeDomain(domain, add) {
     const normalized = C.normalizeDomain(domain);
     if (!normalized) { toast('올바른 도메인이나 http/https 주소를 입력해 주세요.'); return; }
+    const field = whitelist() ? 'inclusions' : 'exclusions';
+    const key = whitelist() ? 'pacefitIncludedDomains' : 'pacefitExcludedDomains';
     const modify = list => add ? C.normalizeExclusions([...list, normalized]) : list.filter(item => item !== normalized);
-    state.exclusions = modify(state.exclusions); state.siteEnabled = !C.isExcluded(state.siteHost, state.exclusions);
-    state.enabled = state.siteEnabled && !C.isExcluded(state.frameHost, state.exclusions); render();
+    if (add && !domainList().includes(normalized) && domainList().length >= 200) {
+      toast('사이트는 목록마다 최대 200개까지 등록할 수 있어요.'); render(); return;
+    }
+    state[field] = modify(state[field]); updateSiteState(); render();
     transact(async () => {
       if (demo) return null;
-      const saved = await chrome.storage.local.get('pacefitExcludedDomains');
-      await chrome.storage.local.set({ pacefitExcludedDomains: modify(C.normalizeExclusions(saved.pacefitExcludedDomains)) });
+      const saved = await chrome.storage.local.get(key);
+      await chrome.storage.local.set({ [key]: modify(C.normalizeExclusions(saved[key])) });
       return message('get');
     });
   }
   function renderExclusions() {
-    $('exception-count').textContent = `${state.exclusions.length}개`;
-    const serialized = JSON.stringify(state.exclusions);
+    const allowed = whitelist(), domains = domainList();
+    $('site-mode').value = state.settings.siteMode;
+    $('site-mode-note').textContent = allowed ? '등록한 사이트에서만 사용해요. 목록이 비어 있으면 모든 사이트에서 꺼져요.' : '등록한 사이트를 제외한 모든 사이트에서 사용해요.';
+    $('domain-list-label').textContent = allowed ? '허용할 사이트' : '제외할 사이트';
+    $('domain-input-label').textContent = allowed ? '허용할 사이트 도메인' : '제외할 사이트 도메인';
+    $('exception-note').textContent = allowed ? '도메인과 모든 하위 도메인에 적용돼요. 허용한 사이트 안의 임베드 영상도 함께 사용할 수 있어요. 두 방식의 목록은 각각 보관돼요.' : '도메인과 모든 하위 도메인에 적용돼요. 등록한 사이트는 버튼·단축키·배속 유지가 꺼져요. 두 방식의 목록은 각각 보관돼요.';
+    $('exception-count').textContent = `${domains.length}개`;
+    const serialized = JSON.stringify([allowed, domains]);
     if (renderedExclusions === serialized) return;
     renderedExclusions = serialized; $('exception-list').replaceChildren();
-    for (const domain of state.exclusions) {
+    for (const domain of domains) {
       const item = document.createElement('li'), label = document.createElement('span'), remove = document.createElement('button');
-      label.textContent = domain; remove.textContent = '해제'; remove.type = 'button'; remove.setAttribute('aria-label', `${domain} 예외 해제`);
-      remove.addEventListener('click', () => changeExclusion(domain, false)); item.append(label, remove); $('exception-list').append(item);
+      label.textContent = domain; remove.textContent = '해제'; remove.type = 'button'; remove.setAttribute('aria-label', `${domain} ${allowed ? '허용' : '예외'} 해제`);
+      remove.addEventListener('click', () => changeDomain(domain, false)); item.append(label, remove); $('exception-list').append(item);
     }
   }
   function render() {
@@ -103,9 +127,9 @@
     $('save-favorite').disabled = !usable || Math.abs(rate - s.favoriteRate) < 0.005;
     $('site-host').textContent = state.siteHost || '일반 웹사이트에서 사용할 수 있어요';
     $('site-enabled').disabled = !state.siteHost; $('site-enabled').checked = state.siteEnabled;
-    $('connection').textContent = demo ? 'DEMO' : !usable && state.supported ? '예외 적용' : state.connected ? state.ad ? '광고 중' : '연결됨' : '영상 연결 필요';
+    $('connection').textContent = demo ? 'DEMO' : !usable && state.supported ? (whitelist() ? '허용 목록 밖' : '예외 적용') : state.connected ? state.ad ? '광고 중' : '연결됨' : '영상 연결 필요';
     $('connection').classList.toggle('ready', state.connected && usable);
-    $('status').textContent = state.storageError ? '배속은 적용했지만 설정을 저장하지 못했어요.' : state.controlError ? state.controlError : !state.supported ? '브라우저 내부 페이지·Chrome 웹 스토어에서는 작동하지 않아요. 일반 웹사이트를 열어주세요.' : !state.siteEnabled ? '이 사이트는 예외로 설정되어 있어요. 버튼·단축키·배속 유지가 모두 꺼져요.' : state.enabled === false ? `임베드 사이트 ${state.frameHost}가 예외 목록에 있어요. 목록에서 해제할 수 있어요.` : !state.connected ? '영상이나 오디오를 재생해 주세요. 설치·업데이트 후에는 탭을 새로고침해 주세요.' : state.ad ? `광고가 끝나면 ${C.format(rate)}로 재생해요.` : state.mediaType === 'audio' ? 'HTML5 오디오를 조절하고 있어요. 단축키로도 바꿀 수 있어요.' : s.showOverlay ? '영상 왼쪽 위 조절기 영역에 마우스를 올리면 버튼이 나타나요.' : '단축키로 바꾸면 현재 배속이 1.5초 동안 표시돼요.';
+    $('status').textContent = state.storageError ? '배속은 적용했지만 설정을 저장하지 못했어요.' : state.controlError ? state.controlError : !state.supported ? '브라우저 내부 페이지·Chrome 웹 스토어에서는 작동하지 않아요. 일반 웹사이트를 열어주세요.' : !state.siteEnabled ? (whitelist() ? '화이트리스트에 등록하지 않은 사이트예요. 위 스위치를 켜거나 허용 목록에 추가해 주세요.' : '이 사이트는 예외로 설정되어 있어요. 버튼·단축키·배속 유지가 모두 꺼져요.') : state.enabled === false ? `임베드 사이트 ${state.frameHost}가 예외 목록에 있어요. 목록에서 해제할 수 있어요.` : !state.connected ? '영상이나 오디오를 재생해 주세요. 설치·업데이트 후에는 탭을 새로고침해 주세요.' : state.ad ? `광고가 끝나면 ${C.format(rate)}로 재생해요.` : state.mediaType === 'audio' ? 'HTML5 오디오를 조절하고 있어요. 단축키로도 바꿀 수 있어요.' : s.showOverlay ? '영상 왼쪽 위 조절기 영역에 마우스를 올리면 버튼이 나타나요.' : '단축키로 바꾸면 현재 배속이 1.5초 동안 표시돼요.';
     $('status').title = state.title || '';
     $('remembered-rate').textContent = s.rememberRate ? `다음 영상 시작 속도: ${C.format(s.manualRate)}` : '새 영상은 1×로 시작해요. 저장한 배속은 유지돼요.';
     $('keyboard-guide').hidden = !s.shortcuts; $('toggle-rate').querySelector('kbd').hidden = !s.shortcuts;
@@ -113,17 +137,19 @@
     $('show-overlay').checked = s.showOverlay; $('shortcuts').checked = s.shortcuts; $('remember-rate').checked = s.rememberRate;
     renderExclusions();
   }
+  $('site-mode').addEventListener('change', event => update({ siteMode: event.target.value }));
   $('site-enabled').addEventListener('change', event => {
-    if (event.target.checked) {
-      const parent = state.exclusions.find(domain => domain !== state.siteHost && C.isExcluded(state.siteHost, [domain]));
-      if (parent) { toast(`예외 목록에서 상위 도메인 ${parent}를 먼저 해제해 주세요.`); render(); return; }
-      changeExclusion(state.siteHost, false);
-    } else changeExclusion(state.siteHost, true);
+    const add = whitelist() ? event.target.checked : !event.target.checked;
+    if (!add) {
+      const parent = domainList().find(domain => domain !== state.siteHost && C.isExcluded(state.siteHost, [domain]));
+      if (parent) { toast(`${whitelist() ? '허용' : '예외'} 목록에서 상위 도메인 ${parent}를 먼저 해제해 주세요.`); render(); return; }
+    }
+    changeDomain(state.siteHost, add);
   });
   $('exception-form').addEventListener('submit', event => {
     event.preventDefault(); const domain = C.normalizeDomain($('excluded-domain').value);
     if (!domain) { toast('올바른 도메인이나 http/https 주소를 입력해 주세요.'); return; }
-    changeExclusion(domain, true); $('excluded-domain').value = '';
+    changeDomain(domain, true); $('excluded-domain').value = '';
   });
   $('rate-down').addEventListener('click', () => action('decrease')); $('rate-up').addEventListener('click', () => action('increase'));
   document.querySelectorAll('[data-rate]').forEach(button => button.addEventListener('click', () => setRate(Number(button.dataset.rate))));

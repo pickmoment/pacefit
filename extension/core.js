@@ -2,7 +2,7 @@
   'use strict';
   const MIN_RATE = 0.25, MAX_RATE = 4;
   const PRESETS = Object.freeze([0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3]);
-  const DEFAULTS = Object.freeze({ manualRate: 1, activePreset: 'A', presetRateA: 1, presetRateB: 2, favoriteRate: 1.5, step: 0.1, showOverlay: true, shortcuts: true, rememberRate: true });
+  const DEFAULTS = Object.freeze({ manualRate: 1, activePreset: 'A', presetRateA: 1, presetRateB: 2, favoriteRate: 1.5, step: 0.1, showOverlay: true, shortcuts: true, rememberRate: true, siteMode: 'blacklist' });
   const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
   const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
   const rate = (value, fallback = 1) => typeof value === 'number' && Number.isFinite(value) ? round(clamp(value, MIN_RATE, MAX_RATE)) : fallback;
@@ -24,6 +24,15 @@
     const normalized = normalizeDomain(host);
     return Boolean(normalized && domains.some(domain => normalized === domain || normalized.endsWith(`.${domain}`)));
   }
+  function isSiteEnabled(host, settings, exclusions = [], inclusions = []) {
+    if (!normalizeDomain(host)) return false;
+    return settings.siteMode === 'whitelist' ? isExcluded(host, inclusions) : !isExcluded(host, exclusions);
+  }
+  function isFrameEnabled(topHost, frameHost, settings, exclusions = [], inclusions = []) {
+    // Whitelist permission follows the containing site, including its embedded players.
+    return isSiteEnabled(topHost, settings, exclusions, inclusions) &&
+      (settings.siteMode === 'whitelist' || !isExcluded(frameHost, exclusions));
+  }
   function mediaScore({ playing = false, area = 0, visible = true, interacted = false, audio = false, muted = false } = {}) {
     return (interacted ? 1e9 : 0) + (playing ? 1e7 : 0) + (visible ? 1e6 : 0) + (audio ? 1000 : Math.min(Math.max(area, 0), 900000)) - (muted && area < 40000 ? 2e6 : 0);
   }
@@ -36,7 +45,8 @@
       step: [0.05, 0.1, 0.25].includes(value.step) ? value.step : DEFAULTS.step,
       showOverlay: typeof value.showOverlay === 'boolean' ? value.showOverlay : true,
       shortcuts: typeof value.shortcuts === 'boolean' ? value.shortcuts : true,
-      rememberRate: typeof value.rememberRate === 'boolean' ? value.rememberRate : true
+      rememberRate: typeof value.rememberRate === 'boolean' ? value.rememberRate : true,
+      siteMode: value.siteMode === 'whitelist' ? 'whitelist' : 'blacklist'
     };
   }
   function actionRate(action, current, settings, activePreset = settings.activePreset, value) {
@@ -61,7 +71,7 @@
     if (path.some(node => node && (node.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName) || ['textbox', 'searchbox', 'combobox', 'slider'].includes(node.getAttribute?.('role'))))) return null;
     return ({ BracketLeft: 'decrease', BracketRight: 'increase', Backslash: 'toggle' })[event.code] || null;
   }
-  const api = { MIN_RATE, MAX_RATE, PRESETS, DEFAULTS, clamp, round, rate, format, sanitize, actionRate, shortcutAction, normalizeDomain, normalizeExclusions, isExcluded, mediaScore };
+  const api = { MIN_RATE, MAX_RATE, PRESETS, DEFAULTS, clamp, round, rate, format, sanitize, actionRate, shortcutAction, normalizeDomain, normalizeExclusions, isExcluded, isSiteEnabled, isFrameEnabled, mediaScore };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PaceFit = api;
 })(globalThis);

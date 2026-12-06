@@ -29,7 +29,17 @@ const root = path.resolve(__dirname, '..');
     const preset = value => popup.getByRole('button', { name: `${value}×`, exact: true }).click();
     const waitRate = (target, value, selector = 'video') => target.waitForFunction(({ value, selector }) => Math.abs(document.querySelector(selector)?.playbackRate - value) < 0.005, { value, selector });
     const exclusions = async () => { if (!await popup.locator('#exceptions').evaluate(el => el.open)) await popup.locator('#exceptions > summary').click(); };
-    const addRule = async domain => { await exclusions(); await popup.locator('#excluded-domain').fill(domain); await popup.locator('#exception-form button').click(); };
+    const addRule = async domain => {
+      await exclusions(); await popup.locator('#excluded-domain').fill(domain); await popup.locator('#exception-form button').click();
+      const deadline = Date.now() + 12000;
+      while (!await popup.evaluate(async domain => {
+        const key = document.getElementById('site-mode').value === 'whitelist' ? 'pacefitIncludedDomains' : 'pacefitExcludedDomains';
+        return (await chrome.storage.local.get(key))[key]?.includes(PaceFit.normalizeDomain(domain));
+      }, domain)) {
+        assert.ok(Date.now() < deadline, `Rule was not saved: ${domain}`);
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    };
     const removeRule = async domain => { await exclusions(); await popup.getByRole('button', { name: `${domain} 예외 해제`, exact: true }).click(); };
 
     const page = await context.newPage(); await page.goto('https://video.test/watch');
@@ -99,7 +109,57 @@ const root = path.resolve(__dirname, '..');
     await page.waitForFunction(() => document.getElementById('custom-player').shadowRoot.querySelector('video').playbackRate === 2.5);
     // Excluding an unrelated site never changes a currently playing video's speed.
     await waitRate(embed, 2.1); await waitRate(audio, 1.85, 'audio');
+    // Site modes keep independent lists and update already-open tabs and embeds.
+    await addRule('other.test'); await waitRate(other, 1); await waitRate(child, 1);
+    await popup.locator('#site-mode').selectOption('whitelist');
+    await popup.waitForFunction(() => document.getElementById('connection').textContent === '허용 목록 밖');
+    await page.waitForFunction(() => !document.getElementById('pacefit-controller'));
+    await waitRate(embed, 1); await waitRate(audio, 1, 'audio');
+    assert.equal(await popup.locator('#rate-up').isDisabled(), true);
+    assert.equal(await popup.locator('#exception-count').textContent(), '0개');
+    // The current-site switch adds/removes whitelist entries.
+    await popup.locator('#site-enabled').check();
+    await page.waitForFunction(() => document.getElementById('custom-player').shadowRoot.querySelector('video').playbackRate === 2.5);
+    await popup.locator('#site-enabled').uncheck();
+    await page.waitForFunction(() => !document.getElementById('pacefit-controller'));
+    await addRule('other.test'); await waitRate(other, 2.5); await waitRate(child, 2.5);
+    await openPopup(child, 'news.other.test');
+    await popup.waitForFunction(() => document.getElementById('site-enabled').checked);
+    await popup.locator('#site-enabled').click();
+    await popup.waitForFunction(() => document.getElementById('toast').textContent.includes('상위 도메인 other.test'));
+    assert.equal(await popup.locator('#site-enabled').isChecked(), true);
+    await exclusions(); await popup.getByRole('button', { name: 'other.test 허용 해제', exact: true }).click();
+    await waitRate(other, 1); await waitRate(child, 1);
+    await child.locator('h1').click(); await child.keyboard.press(']'); await waitRate(child, 1);
+    // Allowing only the embedded provider does not activate it on an unlisted portal.
+    await addRule('embed.test'); await waitRate(embed, 1);
+    await openPopup(portal, 'portal.test');
+    await popup.waitForFunction(() => !document.getElementById('site-enabled').checked);
+    await popup.locator('#site-enabled').check(); await waitRate(embed, 2.5);
+    await portal.locator('h1').click(); await portal.keyboard.press(']'); await waitRate(embed, 2.6);
+    // The allow rule and mode survive reopening the popup and reloading the page.
+    await openPopup(portal, 'portal.test'); await exclusions();
+    assert.equal(await popup.locator('#site-mode').inputValue(), 'whitelist');
+    assert.equal(await popup.locator('#exception-count').textContent(), '2개');
+    await portal.reload();
+    const reloadedEmbed = portal.frames().find(frame => frame.url().startsWith('https://embed.test/'));
+    await waitRate(reloadedEmbed, 2.6);
+    await openPopup(portal, 'portal.test'); await exclusions();
+    await popup.getByRole('button', { name: 'embed.test 허용 해제', exact: true }).click();
+    await waitRate(reloadedEmbed, 2.6); // The allowed portal also permits unlisted providers.
+    // Switching back restores the blacklist and preserves native playback changes.
+    await reloadedEmbed.locator('video').evaluate(media => { media.playbackRate = 1.3; });
+    await popup.waitForFunction(() => document.getElementById('rate-input').value === '1.30');
+    await popup.locator('#site-enabled').uncheck(); await waitRate(reloadedEmbed, 1.3);
+    await popup.locator('#site-mode').selectOption('blacklist');
+    await waitRate(reloadedEmbed, 2.6); await waitRate(audio, 2.6, 'audio'); await waitRate(other, 1);
+    await popup.waitForFunction(() => document.getElementById('exception-list').textContent.includes('other.test'));
+    const savedRules = await popup.evaluate(() => chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains', 'pacefitIncludedDomains']));
+    assert.equal(savedRules.pacefitSettings.siteMode, 'blacklist');
+    assert.deepEqual(savedRules.pacefitExcludedDomains, ['other.test']);
+    assert.deepEqual(savedRules.pacefitIncludedDomains, []);
+    if (process.env.PACEFIT_SCREENSHOT) await popup.screenshot({ path: process.env.PACEFIT_SCREENSHOT, fullPage: true });
     assert.deepEqual(errors, []);
-    console.log('Cross-site checks passed: generic video, HTTP audio, cross-origin iframe routing/shortcuts, site disable/restore, subdomains, exception add/remove, dynamic open Shadow DOM, tab isolation.');
+    console.log('Cross-site checks passed: generic video, HTTP audio, cross-origin iframe routing/shortcuts, site disable/restore, subdomains, exception add/remove, dynamic open Shadow DOM, tab isolation, blacklist/whitelist switching, independent lists, whitelist persistence, parent rules, allowed embeds, native speed preservation.');
   } finally { await context?.close(); fs.rmSync(profile, { recursive: true, force: true }); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

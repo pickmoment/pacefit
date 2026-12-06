@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const C = globalThis.PaceFit, records = new Map(), observedRoots = new WeakSet();
-  let settings = C.sanitize(), exclusions = [], topHost = '', enabled = true, initialized = false;
+  let settings = C.sanitize(), exclusions = [], inclusions = [], topHost = '', enabled = false, initialized = false;
   let selected = null, host = null, shadow = null, panelOpen = false, feedbackTimer = null;
   let storageError = false, controlError = '', pointer = null, positionFrame = null;
   const frameHost = C.normalizeDomain(location.hostname);
@@ -124,7 +124,7 @@
     }).observe(root, { childList: true, subtree: true });
   }
   function updateEnabled() {
-    const next = !C.isExcluded(topHost, exclusions) && !C.isExcluded(frameHost, exclusions);
+    const next = C.isFrameEnabled(topHost, frameHost, settings, exclusions, inclusions);
     if (enabled && !next) {
       // Undo only a rate still owned by PaceFit; preserve native/user changes.
       for (const record of records.values()) {
@@ -285,7 +285,7 @@
         return snapshot();
       }
       if (message.type === 'command') {
-        if (!enabled) throw new Error('예외로 설정된 사이트예요.');
+        if (!enabled) throw new Error('이 사이트에서는 PaceFit 사용이 꺼져 있어요.');
         if (!selected) throw new Error('재생할 영상이나 오디오를 찾지 못했어요.');
         if (!['set', 'increase', 'decrease', 'toggle', 'favorite', 'presetA', 'presetB'].includes(message.action)) throw new Error('알 수 없는 배속 조작입니다.');
         await act(message.action, message.value); if (message.feedback) flashFeedback(); return snapshot();
@@ -298,14 +298,17 @@
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.pacefitSettings) settings = C.sanitize(changes.pacefitSettings.newValue);
-    if (changes.pacefitExcludedDomains) { exclusions = C.normalizeExclusions(changes.pacefitExcludedDomains.newValue); updateEnabled(); }
+    if (changes.pacefitExcludedDomains) exclusions = C.normalizeExclusions(changes.pacefitExcludedDomains.newValue);
+    if (changes.pacefitIncludedDomains) inclusions = C.normalizeExclusions(changes.pacefitIncludedDomains.newValue);
+    if (changes.pacefitSettings || changes.pacefitExcludedDomains || changes.pacefitIncludedDomains) updateEnabled();
     renderOverlay();
   });
   const ready = Promise.all([
-    chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains']),
+    chrome.storage.local.get(['pacefitSettings', 'pacefitExcludedDomains', 'pacefitIncludedDomains']),
     chrome.runtime.sendMessage({ source: 'pacefit-content', type: 'context' }).catch(() => ({}))
   ]).then(([saved, context]) => {
     settings = C.sanitize(saved.pacefitSettings); exclusions = C.normalizeExclusions(saved.pacefitExcludedDomains);
+    inclusions = C.normalizeExclusions(saved.pacefitIncludedDomains);
     topHost = context.siteHost || frameHost; updateEnabled(); initialized = true;
     observe(document); tick(); setInterval(tick, 500);
   });
