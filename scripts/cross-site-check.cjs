@@ -52,6 +52,16 @@ const root = path.resolve(__dirname, '..');
     const origin = await page.locator('video').evaluate(v => v.getBoundingClientRect().top);
     const overlay = await page.locator('#pacefit-controller').evaluate(el => el.getBoundingClientRect().top);
     assert.ok(Math.abs(overlay - origin - 6) < 1, 'Overlay must follow generic media with 6px padding');
+    const mediaBox = await page.locator('video').boundingBox();
+    const center = mediaBox.x + mediaBox.width / 2;
+    const assertCentered = async selector => {
+      const box = await page.locator(`#pacefit-controller ${selector}`).boundingBox();
+      assert.ok(Math.abs(box.x + box.width / 2 - center) < 1, `${selector} must be centered over the video`);
+    };
+    await assertCentered('.bar'); await assertCentered('#feedback');
+    await page.locator('#pacefit-controller #speed').click();
+    await assertCentered('.bar'); await assertCentered('#panel');
+    await page.mouse.move(1, 1);
     // A hidden paused preview must not steal commands from a newly playing video.
     await page.evaluate(() => {
       const first = document.querySelector('video'); first.id = 'original-media'; first.pause(); first.style.display = 'none';

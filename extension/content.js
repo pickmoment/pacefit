@@ -162,7 +162,9 @@
     if (!host || !selected) return;
     const rect = anchorRect(), visible = rect && rectVisible(rect);
     const audio = selected.media.tagName === 'AUDIO';
-    const left = visible ? C.clamp(rect.left + 6, 4, Math.max(4, innerWidth - (panelOpen ? 264 : 130))) : 6;
+    const width = host.getBoundingClientRect().width;
+    const center = visible ? rect.left + rect.width / 2 : innerWidth / 2;
+    const left = C.clamp(center - width / 2, 4, Math.max(4, innerWidth - width - 4));
     const top = visible ? C.clamp(audio ? rect.top - 34 : rect.top + 6, 4, Math.max(4, innerHeight - 32)) : 6;
     host.style.setProperty('--pacefit-left', `${left}px`); host.style.setProperty('--pacefit-top', `${top}px`);
     const hoverRect = shadow.querySelector(panelOpen ? '.controls' : '.bar').getBoundingClientRect();
